@@ -1,0 +1,45 @@
+# Build the m2sdr kernel module against the kernel of a Fedora bootc image.
+#
+# The result is a scratch image that holds only the files to drop into a bootc image:
+#   /usr/lib/modules/<kver>/extra/m2sdr.ko
+#   /usr/lib/modules-load.d/m2sdr.conf
+#   /usr/lib/udev/rules.d/99-m2sdr.rules
+#
+# Build (context is this directory):
+#   podman build -t m2sdr-kmod:45 -f Containerfile .
+#   podman build -t m2sdr-kmod:my-os --build-arg BASE_IMAGE=registry.example/my-os:latest .
+#
+# Use it from another bootc Containerfile (the base image must ship the same kernel):
+#   FROM quay.io/fedora/fedora-bootc:45
+#   COPY --from=m2sdr-kmod:45 / /
+#   RUN depmod -a "$(ls /usr/lib/modules)" && bootc container lint
+
+ARG BASE_IMAGE=quay.io/fedora/fedora-bootc:45
+
+FROM ${BASE_IMAGE} AS builder
+
+# Install the toolchain and the headers of the image kernel. kernel-devel must match the image
+# kernel exactly: when the repositories have already moved to a newer kernel, fetch it from Koji.
+RUN set -eu; \
+    KVER="$(ls /usr/lib/modules | head -n1)"; \
+    dnf -y install gcc make elfutils-libelf-devel dwarves; \
+    if ! dnf -y install "kernel-devel-${KVER}"; then \
+        ARCH="${KVER##*.}"; VR="${KVER%.*}"; \
+        V="${VR%-*}"; R="${VR#*-}"; \
+        dnf -y install "https://kojipkgs.fedoraproject.org/packages/kernel/${V}/${R}/${ARCH}/kernel-devel-${KVER}.rpm"; \
+    fi; \
+    dnf clean all
+
+COPY . /src
+
+RUN set -eu; \
+    KVER="$(ls /usr/lib/modules | head -n1)"; \
+    make -C /src KERNEL_VERSION="${KVER}" KERNEL_PATH="/usr/src/kernels/${KVER}"; \
+    modinfo /src/m2sdr.ko; \
+    install -D -m 0644 /src/m2sdr.ko "/out/usr/lib/modules/${KVER}/extra/m2sdr.ko"; \
+    install -d /out/usr/lib/modules-load.d /out/usr/lib/udev/rules.d; \
+    echo m2sdr > /out/usr/lib/modules-load.d/m2sdr.conf; \
+    echo 'KERNEL=="m2sdr*", MODE="0666"' > /out/usr/lib/udev/rules.d/99-m2sdr.rules
+
+FROM scratch
+COPY --from=builder /out/ /
