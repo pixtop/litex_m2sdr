@@ -55,6 +55,32 @@ This removes:
 - The **udev rule** (`/etc/udev/rules.d/99-m2sdr.rules`).
 - Updates the module dependencies.
 
+### Build for another kernel
+```
+make KERNEL_VERSION=<kver> KERNEL_PATH=/usr/src/kernels/<kver>
+```
+The Makefile probes the kernel headers for API changes (e.g. `ktime_get_snapshot_id()` in 7.3+),
+so distribution kernels with backports build too.
+
+### Build for a bootc image (Fedora 44+)
+`Containerfile` builds the module against the kernel of a bootc image (default
+`quay.io/fedora/fedora-bootc:45`) and produces a `scratch` image holding only:
+`/usr/lib/modules/<kver>/extra/m2sdr.ko`, `/usr/lib/modules-load.d/m2sdr.conf` and
+`/usr/lib/udev/rules.d/99-m2sdr.rules`.
+```
+podman build -t m2sdr-kmod:45 .
+podman build -t m2sdr-kmod:44 --build-arg BASE_IMAGE=quay.io/fedora/fedora-bootc:44 .
+```
+Copy it into your own bootc image, built from a base with the **same kernel** (pass your base as
+`BASE_IMAGE` to be sure):
+```
+FROM quay.io/fedora/fedora-bootc:45
+COPY --from=m2sdr-kmod:45 / /
+RUN depmod -a "$(ls /usr/lib/modules)" && bootc container lint
+```
+See [BOOTC.md](BOOTC.md) for the full guide: keeping kernels in sync, module options, device
+permissions, Secure Boot and checks on the target.
+
 ---
 
 ## Usage & Notes
