@@ -165,6 +165,9 @@ struct litepcie_device {
 	spinlock_t tmreg_lock;
 	struct ptp_clock *litepcie_ptp_clock;
 	struct system_time_snapshot snapshot;
+#ifdef M2SDR_HAVE_KTIME_GET_SNAPSHOT_ID
+	clockid_t snapshot_clock_id;                  /* Clock captured by the history snapshot */
+#endif
 	struct ptp_clock_info ptp_caps;
 	u64 t1_prev;
 	u64 t4_prev;
@@ -2193,7 +2196,12 @@ static int litepcie_phc_get_syncdevicetime(ktime_t *device,
 		return -EIO;
 
 	/* Get a snapshot of system clocks to use as historic value */
+#ifdef M2SDR_HAVE_KTIME_GET_SNAPSHOT_ID
+	/* Newer kernels: snapshot the clock requested by the cross-timestamp. */
+	ktime_get_snapshot_id(dev->snapshot_clock_id, &dev->snapshot);
+#else
 	ktime_get_snapshot(&dev->snapshot);
+#endif
 
 	/* Trigger a PTM request */
 	litepcie_writel(dev, CSR_PTM_REQUESTER_CONTROL_ADDR,
@@ -2256,6 +2264,15 @@ static int litepcie_ptp_getcrosststamp(struct ptp_clock_info *ptp,
 {
 	struct litepcie_device *dev = container_of(ptp, struct litepcie_device,
 							   ptp_caps);
+
+#ifdef M2SDR_HAVE_KTIME_GET_SNAPSHOT_ID
+	/* Capture the history snapshot on the same clock as the cross-timestamp. */
+#ifdef M2SDR_HAVE_CROSSTSTAMP_CLOCK_ID
+	dev->snapshot_clock_id = cts->clock_id;
+#else
+	dev->snapshot_clock_id = CLOCK_REALTIME;
+#endif
+#endif
 
 	/* Obtain the cross timestamp using the provided helper */
 	return get_device_system_crosststamp(litepcie_phc_get_syncdevicetime,
